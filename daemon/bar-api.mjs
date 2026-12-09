@@ -1,3 +1,37 @@
+
+import http from 'node:http';
+import https from 'node:https';
+
+function busyHttpRequest(url, { method, headers, body, signal }) {
+  return new Promise((resolve, reject) => {
+    const transport = url.protocol === 'https:' ? https : http;
+    const requestHeaders = { ...headers };
+
+    if (body != null) {
+      requestHeaders['Content-Length'] = Buffer.byteLength(body);
+    }
+
+    const req = transport.request(url, {
+      method,
+      headers: requestHeaders,
+      signal,
+      agent: false
+    }, res => resolve({
+      status: res.statusCode,
+      statusText: res.statusMessage,
+      ok: res.statusCode >= 200 && res.statusCode < 300,
+      async text() {
+        const chunks = [];
+        for await (const chunk of res) chunks.push(chunk);
+        if (!res.complete) throw new Error('Incomplete HTTP response');
+        return Buffer.concat(chunks).toString('utf8');
+      }
+    }));
+
+    req.on('error', reject);
+    req.end(body);
+  });
+}
 // The bar's HTTP API, for setting up a bar without busy-cli: read who it is, install our app, configure it.
 //
 // Every call takes an address ("10.0.4.20", "127.0.0.1:8640", or a full http:// URL) and, last, an optional
@@ -209,7 +243,7 @@ async function call(address, method, apiPath, { token, query, body, contentType,
   let res;
   let text;
   try {
-    res = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(timeoutMs) });
+    res = await busyHttpRequest(url, { method, headers, body, signal: AbortSignal.timeout(timeoutMs) });
     text = await res.text();
   } catch (err) {
     if (res) throw new Error(`${method} ${apiPath}: the bar closed the connection (HTTP ${res.status})`);
